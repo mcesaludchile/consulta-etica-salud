@@ -410,12 +410,23 @@ function respuestaError(statusCode, detalle, extra) {
   return { statusCode, headers: JSON_HEADERS, body: JSON.stringify({ error: detalle, detalle }) };
 }
 
+// Pista para revisar la clave sin mostrarla: si tiene el formato esperado y
+// sus últimos 4 caracteres (los mismos que muestra console.anthropic.com).
+function pistaClave(crudo, limpia) {
+  const avisos = [];
+  if (crudo !== limpia) avisos.push("tenía espacios o comillas al pegarla (se quitaron)");
+  if (!limpia.startsWith("sk-ant-")) avisos.push("no empieza con sk-ant-");
+  else if (limpia.length < 80) avisos.push("parece incompleta");
+  avisos.push(`termina en …${limpia.slice(-4)}`);
+  return avisos.join("; ");
+}
+
 // Traduce los errores más comunes de la API de Anthropic.
-function explicarErrorAnthropic(status, data) {
+function explicarErrorAnthropic(status, data, pista) {
   const tipo = data?.error?.type || "";
   const mensaje = data?.error?.message || "";
   if (/credit balance/i.test(mensaje)) return "saldo insuficiente en la cuenta de Anthropic (cargar créditos en console.anthropic.com → Billing)";
-  if (tipo === "authentication_error") return "la clave ANTHROPIC_API_KEY no es válida (revisarla en Netlify y en console.anthropic.com → API Keys)";
+  if (tipo === "authentication_error") return `la clave ANTHROPIC_API_KEY no es válida (revisarla en Netlify y en console.anthropic.com → API Keys). La clave guardada ${pista}`;
   if (tipo === "permission_error") return "la clave ANTHROPIC_API_KEY no tiene permiso para usar este modelo";
   if (tipo === "not_found_error") return "el modelo de IA configurado no existe o no está disponible";
   if (tipo === "rate_limit_error") return "se superó el límite de consultas por minuto de Anthropic; intentar en un momento";
@@ -455,7 +466,9 @@ exports.handler = async function (event) {
     return respuestaError(400, `solicitud inválida (${String(e).slice(0, 150)})`);
   }
 
-  const apiKey = process.env.ANTHROPIC_API_KEY;
+  // Se quitan espacios, saltos de línea y comillas que a veces se cuelan al pegar la clave en Netlify.
+  const claveCruda = process.env.ANTHROPIC_API_KEY || "";
+  const apiKey = claveCruda.trim().replace(/^["']+|["']+$/g, "").trim();
   if (!apiKey) {
     return respuestaError(500, "falta la variable ANTHROPIC_API_KEY en Netlify (o falta volver a publicar el sitio después de crearla)");
   }
@@ -503,7 +516,7 @@ exports.handler = async function (event) {
     const data = await resp.json().catch(() => null);
 
     if (!resp.ok) {
-      return respuestaError(resp.status, explicarErrorAnthropic(resp.status, data), JSON.stringify(data));
+      return respuestaError(resp.status, explicarErrorAnthropic(resp.status, data, pistaClave(claveCruda, apiKey)), JSON.stringify(data));
     }
 
     // El modelo puede negarse a responder por sus filtros de seguridad.
